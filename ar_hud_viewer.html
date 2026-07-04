@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>ARC-9 // AR OBJECT VIEWER</title>
+<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:            #050a0f;
+    --panel:         rgba(9, 22, 28, 0.55);
+    --panel-solid:   #0a1820;
+    --cyan:          #3df6f0;
+    --cyan-dim:      rgba(61, 246, 240, 0.35);
+    --amber:         #ffb238;
+    --danger:        #ff4d4d;
+    --text-dim:      #7fa9ad;
+    --hairline:      rgba(61, 246, 240, 0.25);
+    --font-display:  'Orbitron', sans-serif;
+    --font-mono:     'Share Tech Mono', monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body{
+    margin:0; padding:0; width:100%; height:100%;
+    background: var(--bg);
+    color: var(--cyan);
+    font-family: var(--font-mono);
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ---------- background field ---------- */
+  #bg-grid{
+    position:fixed; inset:0; z-index:0;
+    background-image:
+      linear-gradient(var(--hairline) 1px, transparent 1px),
+      linear-gradient(90deg, var(--hairline) 1px, transparent 1px);
+    background-size: 42px 42px;
+    opacity: 0.12;
+    pointer-events:none;
+  }
+  #bg-vignette{
+    position:fixed; inset:0; z-index:1; pointer-events:none;
+    background: radial-gradient(ellipse at center, transparent 40%, #000 130%);
+  }
+
+  /* ---------- app shell ---------- */
+  #app{
+    position:fixed; inset:0; z-index:2;
+    display:flex; flex-direction:column;
+  }
+
+  /* ---------- top bar ---------- */
+  #topbar{
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--hairline);
+    background: linear-gradient(180deg, rgba(5,12,16,0.85), rgba(5,12,16,0));
+    z-index: 5;
+  }
+  .brand{
+    font-family: var(--font-display);
+    font-weight: 900;
+    letter-spacing: 3px;
+    font-size: 15px;
+    color: var(--cyan);
+    text-shadow: 0 0 12px var(--cyan-dim);
+    display:flex; align-items:center; gap:10px;
+  }
+  .brand .dot{
+    width:8px; height:8px; border-radius:50%;
+    background: var(--cyan);
+    box-shadow: 0 0 8px 2px var(--cyan);
+    animation: blink 1.6s ease-in-out infinite;
+  }
+  @keyframes blink{ 0%,100%{opacity:1} 50%{opacity:0.25} }
+
+  #clock{
+    font-size: 12px; letter-spacing: 2px; color: var(--text-dim);
+  }
+
+  /* ---------- viewer stage ---------- */
+  #stage{
+    position: relative;
+    flex: 1;
+    margin: 0 14px 14px 14px;
+    border: 1px solid var(--hairline);
+    background: #030608;
+    overflow:hidden;
+  }
+
+  model-viewer{
+    width:100%; height:100%;
+    --poster-color: transparent;
+    background-color: transparent;
+  }
+
+  /* corner brackets */
+  .bracket{ position:absolute; width:26px; height:26px; z-index:6; pointer-events:none; }
+  .bracket::before, .bracket::after{ content:''; position:absolute; background: var(--cyan); box-shadow: 0 0 6px var(--cyan); }
+  .bracket::before{ width:100%; height:2px; }
+  .bracket::after{ width:2px; height:100%; }
+  .bracket.tl{ top:8px; left:8px; }
+  .bracket.tr{ top:8px; right:8px; transform: scaleX(-1); }
+  .bracket.bl{ bottom:8px; left:8px; transform: scaleY(-1); }
+  .bracket.br{ bottom:8px; right:8px; transform: scale(-1,-1); }
+
+  /* scanning sweep */
+  #scanline{
+    position:absolute; left:0; right:0; height:2px; z-index:5;
+    background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+    box-shadow: 0 0 14px 2px var(--cyan);
+    opacity: 0.55;
+    animation: sweep 4.5s linear infinite;
+    pointer-events:none;
+  }
+  @keyframes sweep{
+    0%{ top:0%; }
+    100%{ top:100%; }
+  }
+
+  /* reticle shown when no model loaded */
+  #reticle{
+    position:absolute; inset:0; z-index:4;
+    display:flex; align-items:center; justify-content:center;
+    pointer-events:none;
+  }
+  #reticle svg{ width:140px; height:140px; opacity:0.5; }
+
+  /* empty state / drop zone */
+  #dropzone{
+    position:absolute; inset:0; z-index:7;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap: 14px;
+    background: radial-gradient(ellipse at center, rgba(9,22,28,0.4), rgba(3,6,8,0.9));
+    cursor:pointer;
+    transition: background 0.2s ease;
+  }
+  #dropzone.drag-over{ background: rgba(61,246,240,0.08); }
+  #dropzone .upload-icon{
+    width:64px; height:64px;
+    border: 2px dashed var(--cyan-dim);
+    border-radius: 6px;
+    display:flex; align-items:center; justify-content:center;
+    animation: floaty 3s ease-in-out infinite;
+  }
+  @keyframes floaty{ 0%,100%{ transform: translateY(0);} 50%{ transform: translateY(-6px);} }
+  #dropzone h2{
+    font-family: var(--font-display);
+    font-size: 14px; letter-spacing: 3px; margin:0;
+    color: var(--cyan);
+  }
+  #dropzone p{
+    font-size: 12px; color: var(--text-dim); margin:0; letter-spacing:1px;
+    text-align:center; max-width: 320px; line-height:1.6;
+  }
+  #dropzone .hint{ color: var(--amber); }
+
+  /* HUD readouts overlaying the stage */
+  .telemetry{
+    position:absolute; z-index:6; font-size:10px; letter-spacing:1px;
+    color: var(--text-dim); line-height:1.7; pointer-events:none;
+    text-shadow: 0 0 6px rgba(0,0,0,0.8);
+  }
+  #tel-tl{ top:16px; left:16px; }
+  #tel-br{ bottom:16px; right:16px; text-align:right; }
+  .telemetry b{ color: var(--cyan); font-weight:normal; }
+
+  /* status chip */
+  #status-chip{
+    position:absolute; top:16px; right:16px; z-index:6;
+    font-size:10px; letter-spacing:2px; padding:4px 10px;
+    border:1px solid var(--hairline); background: rgba(3,8,10,0.7);
+    color: var(--amber); pointer-events:none;
+  }
+  #status-chip.online{ color: var(--cyan); border-color: var(--cyan-dim); }
+
+  /* ---------- bottom dock ---------- */
+  #dock{
+    display:flex; align-items:center; gap:10px;
+    padding: 12px 18px 18px 18px;
+    border-top: 1px solid var(--hairline);
+    background: linear-gradient(0deg, rgba(5,12,16,0.9), rgba(5,12,16,0));
+    z-index:5;
+    flex-wrap: wrap;
+  }
+
+  .btn{
+    font-family: var(--font-mono);
+    font-size: 11px; letter-spacing: 2px;
+    color: var(--cyan);
+    background: var(--panel);
+    border: 1px solid var(--hairline);
+    padding: 11px 16px;
+    cursor: pointer;
+    display:flex; align-items:center; gap:8px;
+    position: relative;
+    transition: all 0.15s ease;
+    text-transform: uppercase;
+  }
+  .btn:hover{ background: rgba(61,246,240,0.12); box-shadow: 0 0 12px var(--cyan-dim); }
+  .btn:active{ transform: scale(0.97); }
+  .btn:disabled{ opacity:0.35; cursor:not-allowed; box-shadow:none; }
+  .btn.primary{ color:#04141a; background: var(--cyan); font-weight:bold; }
+  .btn.primary:hover{ background:#5cfcf6; }
+  .btn.ghost{ color: var(--text-dim); }
+
+  .btn .clip{
+    position:absolute; top:0; left:0; width:6px; height:6px;
+    border-top:2px solid currentColor; border-left:2px solid currentColor;
+  }
+
+  #file-input{ display:none; }
+
+  #filename{
+    font-size: 10px; color: var(--text-dim); letter-spacing:1px;
+    margin-left: auto; max-width: 40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+
+  /* boot overlay */
+  #boot{
+    position:fixed; inset:0; z-index:50;
+    background:#020405; color: var(--cyan);
+    display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:16px;
+    font-family: var(--font-mono);
+    letter-spacing: 2px;
+    font-size: 12px;
+  }
+  #boot .bar{
+    width: min(320px, 70vw); height:3px; background: rgba(61,246,240,0.15); overflow:hidden;
+  }
+  #boot .bar span{ display:block; height:100%; width:0%; background: var(--cyan); box-shadow:0 0 8px var(--cyan); animation: load 1.4s ease forwards; }
+  @keyframes load{ to{ width:100%; } }
+  #boot .title{ font-family: var(--font-display); font-size:16px; font-weight:700; }
+  #boot.hide{ animation: fadeout 0.5s ease forwards; }
+  @keyframes fadeout{ to{ opacity:0; visibility:hidden; } }
+
+  /* error toast */
+  #toast{
+    position:fixed; left:50%; bottom:26px; transform: translateX(-50%) translateY(20px);
+    background: rgba(20,4,4,0.9); border:1px solid var(--danger); color: var(--danger);
+    padding: 10px 18px; font-size:11px; letter-spacing:1px; z-index:60;
+    opacity:0; pointer-events:none; transition: all 0.25s ease;
+    max-width: 86vw; text-align:center;
+  }
+  #toast.show{ opacity:1; transform: translateX(-50%) translateY(0); }
+
+  #ar-fallback-note{
+    font-size: 9px; color: var(--text-dim); letter-spacing: 1px; padding: 0 18px 10px 18px; text-align:center;
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    #scanline, .brand .dot, #dropzone .upload-icon{ animation: none !important; }
+  }
+
+  @media (max-width: 560px){
+    .brand{ font-size:12px; }
+    #tel-tl, #tel-br{ display:none; }
+    .btn{ padding:10px 12px; font-size:10px; }
+    #filename{ display:none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="boot">
+  <div class="title">ARC-9 SYSTEM</div>
+  <div class="bar"><span></span></div>
+  <div id="boot-text">INITIALIZING RENDER CORE…</div>
+</div>
+
+<div id="bg-grid"></div>
+<div id="bg-vignette"></div>
+
+<div id="app">
+  <div id="topbar">
+    <div class="brand"><span class="dot"></span> ARC-9 // OBJECT UPLINK</div>
+    <div id="clock">--:--:--</div>
+  </div>
+
+  <div id="stage">
+    <div class="bracket tl"></div>
+    <div class="bracket tr"></div>
+    <div class="bracket bl"></div>
+    <div class="bracket br"></div>
+    <div id="scanline"></div>
+
+    <div id="status-chip">NO SIGNAL</div>
+
+    <div class="telemetry" id="tel-tl">
+      MODEL&nbsp;ID: <b id="tel-name">—</b><br>
+      SIZE:&nbsp;<b id="tel-size">—</b><br>
+      FORMAT:&nbsp;<b id="tel-format">GLB</b>
+    </div>
+    <div class="telemetry" id="tel-br">
+      RENDER: <b id="tel-render">STANDBY</b><br>
+      AR&nbsp;LINK: <b id="tel-ar">—</b>
+    </div>
+
+    <div id="reticle">
+      <svg viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="34" fill="none" stroke="#3df6f0" stroke-width="0.6" stroke-dasharray="3 4"/>
+        <circle cx="50" cy="50" r="2" fill="#3df6f0"/>
+        <line x1="50" y1="4" x2="50" y2="18" stroke="#3df6f0" stroke-width="0.8"/>
+        <line x1="50" y1="82" x2="50" y2="96" stroke="#3df6f0" stroke-width="0.8"/>
+        <line x1="4" y1="50" x2="18" y2="50" stroke="#3df6f0" stroke-width="0.8"/>
+        <line x1="82" y1="50" x2="96" y2="50" stroke="#3df6f0" stroke-width="0.8"/>
+      </svg>
+    </div>
+
+    <model-viewer id="viewer"
+      camera-controls
+      auto-rotate
+      shadow-intensity="1"
+      exposure="1"
+      environment-image="neutral"
+      ar
+      ar-modes="webxr scene-viewer quick-look"
+      ar-scale="auto"
+      style="display:none;">
+      <button slot="ar-button" id="ar-button" class="btn primary" style="position:absolute; bottom:16px; right:16px;">
+        <span class="clip"></span> ▣ VIEW IN AR
+      </button>
+    </model-viewer>
+
+    <div id="dropzone">
+      <div class="upload-icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3df6f0" stroke-width="1.5">
+          <path d="M12 16V4M12 4L7 9M12 4l5 5" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h2>UPLINK .GLB ASSET</h2>
+      <p>Drop a <b style="color:#3df6f0">.glb</b> file here or tap to browse.<br>
+      <span class="hint">Optional: also add a matching .usdz for iOS AR support.</span></p>
+    </div>
+  </div>
+
+  <div id="ar-fallback-note">AR requires a phone/tablet with ARCore (Android) or ARKit+USDZ (iOS). Desktop shows 3D preview only.</div>
+
+  <div id="dock">
+    <button class="btn primary" id="btn-upload"><span class="clip"></span> ⇪ LOAD GLB</button>
+    <button class="btn" id="btn-usdz" disabled title="Load a .glb first"><span class="clip"></span> ⇪ LOAD USDZ (iOS)</button>
+    <button class="btn ghost" id="btn-reset" disabled><span class="clip"></span> ↺ RESET VIEW</button>
+    <button class="btn ghost" id="btn-rotate"><span class="clip"></span> ⟳ AUTO-ROTATE: ON</button>
+    <div id="filename">NO FILE LOADED</div>
+  </div>
+</div>
+
+<input type="file" id="file-input" accept=".glb,model/gltf-binary">
+<input type="file" id="usdz-input" accept=".usdz">
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  const viewer        = document.getElementById('viewer');
+  const dropzone       = document.getElementById('dropzone');
+  const fileInput      = document.getElementById('file-input');
+  const usdzInput      = document.getElementById('usdz-input');
+  const btnUpload      = document.getElementById('btn-upload');
+  const btnUsdz        = document.getElementById('btn-usdz');
+  const btnReset       = document.getElementById('btn-reset');
+  const btnRotate      = document.getElementById('btn-rotate');
+  const statusChip     = document.getElementById('status-chip');
+  const telName        = document.getElementById('tel-name');
+  const telSize        = document.getElementById('tel-size');
+  const telRender      = document.getElementById('tel-render');
+  const telAr          = document.getElementById('tel-ar');
+  const filenameLabel  = document.getElementById('filename');
+  const toast          = document.getElementById('toast');
+  const clockEl        = document.getElementById('clock');
+  const reticle        = document.getElementById('reticle');
+  const boot           = document.getElementById('boot');
+  const bootText       = document.getElementById('boot-text');
+
+  let currentUrl = null;
+  let usdzUrl = null;
+
+  // ---- boot sequence ----
+  const bootLines = ['INITIALIZING RENDER CORE…','CALIBRATING OPTICS…','LINKING AR SUBSYSTEM…','READY.'];
+  let bi = 0;
+  const bootInterval = setInterval(() => {
+    bi++;
+    if (bi < bootLines.length) bootText.textContent = bootLines[bi];
+    if (bi >= bootLines.length) {
+      clearInterval(bootInterval);
+      setTimeout(() => boot.classList.add('hide'), 250);
+    }
+  }, 380);
+
+  // ---- clock ----
+  function tick(){
+    const d = new Date();
+    clockEl.textContent = d.toTimeString().split(' ')[0] + ' UTC' + (-d.getTimezoneOffset()/60 >= 0 ? '+' : '') + (-d.getTimezoneOffset()/60);
+  }
+  tick(); setInterval(tick, 1000);
+
+  function showToast(msg, ms){
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => toast.classList.remove('show'), ms || 3200);
+  }
+
+  function humanSize(bytes){
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + ' KB';
+    return (bytes/1024/1024).toFixed(2) + ' MB';
+  }
+
+  function loadGlb(file){
+    if (!file) return;
+    const isGlb = /\.glb$/i.test(file.name) || file.type === 'model/gltf-binary';
+    if (!isGlb){
+      showToast('⚠ REJECTED: FILE IS NOT .GLB FORMAT');
+      return;
+    }
+    if (file.size > 250 * 1024 * 1024){
+      showToast('⚠ WARNING: FILE EXCEEDS 250MB — MAY FAIL TO LOAD ON MOBILE');
+    }
+
+    telRender.textContent = 'DECODING…';
+    statusChip.textContent = 'LINKING';
+    statusChip.classList.remove('online');
+
+    if (currentUrl) URL.revokeObjectURL(currentUrl);
+    currentUrl = URL.createObjectURL(file);
+
+    viewer.src = currentUrl;
+    viewer.style.display = 'block';
+    dropzone.style.display = 'none';
+    reticle.style.display = 'none';
+
+    telName.textContent = file.name.length > 22 ? file.name.slice(0,19) + '…' : file.name;
+    telSize.textContent = humanSize(file.size);
+    filenameLabel.textContent = file.name.toUpperCase();
+    btnReset.disabled = false;
+    btnUsdz.disabled = false;
+    btnUsdz.title = 'Load a matching .usdz for iOS AR';
+  }
+
+  function loadUsdz(file){
+    if (!file) return;
+    if (!/\.usdz$/i.test(file.name)){
+      showToast('⚠ REJECTED: FILE IS NOT .USDZ FORMAT');
+      return;
+    }
+    if (usdzUrl) URL.revokeObjectURL(usdzUrl);
+    usdzUrl = URL.createObjectURL(file);
+    viewer.setAttribute('ios-src', usdzUrl);
+    showToast('✓ USDZ LINKED — IOS QUICK LOOK ENABLED');
+  }
+
+  // ---- model-viewer events ----
+  viewer.addEventListener('load', () => {
+    telRender.textContent = 'ONLINE';
+    statusChip.textContent = 'SIGNAL LOCKED';
+    statusChip.classList.add('online');
+    telAr.textContent = viewer.canActivateAR ? 'READY' : 'UNAVAILABLE ON THIS DEVICE';
+    showToast('✓ MODEL DECODED SUCCESSFULLY', 2200);
+  });
+
+  viewer.addEventListener('error', (e) => {
+    telRender.textContent = 'ERROR';
+    statusChip.textContent = 'SIGNAL LOST';
+    statusChip.classList.remove('online');
+    showToast('✗ FAILED TO PARSE MODEL — CHECK THE FILE IS A VALID BINARY .GLB');
+  });
+
+  viewer.addEventListener('ar-status', (e) => {
+    const status = e.detail.status;
+    const map = {
+      'not-presenting': 'STANDBY',
+      'session-started': 'ACTIVE ▣',
+      'object-placed': 'PLACED ✓',
+      'failed': 'FAILED ✗'
+    };
+    telAr.textContent = map[status] || status.toUpperCase();
+    if (status === 'failed'){
+      showToast('✗ AR SESSION FAILED — DEVICE MAY NOT SUPPORT AR');
+    }
+  });
+
+  // ---- controls ----
+  btnUpload.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('click', () => fileInput.click());
+  btnUsdz.addEventListener('click', () => { if(!btnUsdz.disabled) usdzInput.click(); });
+
+  fileInput.addEventListener('change', (e) => loadGlb(e.target.files[0]));
+  usdzInput.addEventListener('change', (e) => loadUsdz(e.target.files[0]));
+
+  ['dragenter','dragover'].forEach(evt => {
+    dropzone.addEventListener(evt, (e) => { e.preventDefault(); dropzone.classList.add('drag-over'); });
+    document.body.addEventListener(evt, (e) => e.preventDefault());
+  });
+  ['dragleave','drop'].forEach(evt => {
+    dropzone.addEventListener(evt, (e) => { e.preventDefault(); dropzone.classList.remove('drag-over'); });
+  });
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    loadGlb(file);
+  });
+
+  btnReset.addEventListener('click', () => {
+    viewer.cameraOrbit = '0deg 75deg auto';
+    viewer.cameraTarget = 'auto auto auto';
+    viewer.fieldOfView = 'auto';
+    showToast('↺ VIEW RESET', 1400);
+  });
+
+  let rotating = true;
+  btnRotate.addEventListener('click', () => {
+    rotating = !rotating;
+    if (rotating){ viewer.setAttribute('auto-rotate',''); btnRotate.innerHTML = '<span class="clip"></span> ⟳ AUTO-ROTATE: ON'; }
+    else { viewer.removeAttribute('auto-rotate'); btnRotate.innerHTML = '<span class="clip"></span> ⟳ AUTO-ROTATE: OFF'; }
+  });
+
+  // allow tapping model to load a fresh one again via dropzone reappearing? keep dropzone hidden once loaded by design.
+})();
+</script>
+</body>
+</html>
